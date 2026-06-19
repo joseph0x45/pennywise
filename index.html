@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pennywise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body { margin: 0; padding: 0; height: 100%; }
+    body { background: #e7ded3; font-family: 'Nunito', sans-serif; color: #2b2620; }
+    input, button, textarea { font-family: inherit; }
+    input::placeholder { color: #c3b8a8; }
+    button { cursor: pointer; }
+    ::-webkit-scrollbar { width: 0; height: 0; }
+
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes sheetUp {
+      from { transform: translateY(102%); }
+      to   { transform: translateY(0); }
+    }
+
+    .app {
+      min-height: 100dvh;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: #e7ded3;
+    }
+    .container {
+      position: relative;
+      width: 100%;
+      max-width: 430px;
+      min-height: 100dvh;
+      background: #faf6f1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 0 70px rgba(80,60,40,.14);
+    }
+    .scroll-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 20px 128px;
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="container">
+    <div class="scroll-area">
+
+      <!-- Month nav -->
+      <div style="position:relative;display:flex;align-items:center;justify-content:center;gap:16px;padding:26px 0 10px">
+        <button onclick="prevMonth()" style="width:34px;height:34px;border-radius:50%;border:none;background:#f0e7dc;color:#8a7d6c;font-size:18px;display:flex;align-items:center;justify-content:center;line-height:1;padding-bottom:2px">‹</button>
+        <div id="month-label" style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:19px;letter-spacing:-.01em;min-width:150px;text-align:center"></div>
+        <button onclick="nextMonth()" style="width:34px;height:34px;border-radius:50%;border:none;background:#f0e7dc;color:#8a7d6c;font-size:18px;display:flex;align-items:center;justify-content:center;line-height:1;padding-bottom:2px">›</button>
+      </div>
+
+      <!-- Budget card -->
+      <div id="budget-card" style="background:#fff;border-radius:30px;padding:24px 22px;box-shadow:0 10px 34px rgba(120,90,60,.09)"></div>
+
+      <!-- Home / History sections (mutually exclusive) -->
+      <div id="home-section"></div>
+      <div id="history-section"></div>
+
+    </div>
+
+    <!-- Bottom nav -->
+    <nav style="position:absolute;left:16px;right:16px;bottom:18px;height:66px;background:#fff;border-radius:26px;box-shadow:0 12px 34px rgba(120,90,60,.18);display:flex;align-items:center;justify-content:space-between;padding:0 30px;z-index:10">
+      <button onclick="goHome()" style="border:none;background:none;display:flex;flex-direction:column;align-items:center;gap:3px;width:60px">
+        <span id="tab-home-label" style="font-weight:800;font-size:14px">Home</span>
+        <span id="tab-home-dot"   style="width:5px;height:5px;border-radius:50%;display:block"></span>
+      </button>
+      <button onclick="openAdd()" style="width:62px;height:62px;border-radius:50%;background:linear-gradient(135deg,#e88c68,#d97757);border:none;color:#fff;font-size:34px;font-weight:300;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 22px rgba(217,119,87,.5);transform:translateY(-20px);line-height:0;padding-bottom:4px">+</button>
+      <button onclick="goHistory()" style="border:none;background:none;display:flex;flex-direction:column;align-items:center;gap:3px;width:60px">
+        <span id="tab-history-label" style="font-weight:800;font-size:14px">History</span>
+        <span id="tab-history-dot"   style="width:5px;height:5px;border-radius:50%;display:block"></span>
+      </button>
+    </nav>
+
+    <!-- Sheet portals -->
+    <div id="add-sheet"></div>
+    <div id="settings-sheet"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+const CURRENCY   = 'FCFA';
+const SELF_LABEL  = 'For myself';
+const OTHER_LABEL = 'Not for myself';
+const STORE_KEY  = 'pennywise.v1';
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+}
+
+function fmt(n) { return Math.round(n).toLocaleString('fr-FR'); }
+function money(n) { return fmt(n) + ' ' + CURRENCY; }
+
+function esc(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+}
+
+function dateText(iso) {
+  const d    = new Date(iso + 'T00:00:00');
+  const today = new Date(); today.setHours(0,0,0,0);
+  const diff  = Math.round((today - d) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function groupLabel(iso) {
+  const d    = new Date(iso + 'T00:00:00');
+  const today = new Date(); today.setHours(0,0,0,0);
+  const diff  = Math.round((today - d) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric' });
+}
+
+// ── state ─────────────────────────────────────────────────────────────────────
+
+let state;
+
+function loadState() {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(STORE_KEY)); } catch(_) {}
+  if (!data || !Array.isArray(data.expenses)) {
+    const td  = new Date();
+    const iso = (off) => {
+      const x = new Date(td); x.setDate(td.getDate() - off);
+      return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`;
+    };
+    const rows = [
+      { note:'Lunch downtown',      amount:3500,  category:'self',  off:0  },
+      { note:'Groceries',           amount:12000, category:'other', off:0  },
+      { note:'Taxi to work',        amount:2000,  category:'self',  off:1  },
+      { note:'Gift for mom',        amount:15000, category:'other', off:2  },
+      { note:'Coffee',              amount:1500,  category:'self',  off:3  },
+      { note:'Internet bill',       amount:20000, category:'other', off:5  },
+      { note:'New sneakers',        amount:28000, category:'self',  off:8  },
+      { note:'Dinner with friends', amount:9000,  category:'self',  off:12 },
+    ].map((r,i) => ({ id:'seed'+i, note:r.note, amount:r.amount, category:r.category, date:iso(r.off) }));
+    data = { expenses: rows, budget: 150000 };
+  }
+  const now = new Date();
+  return {
+    expenses:      data.expenses,
+    budget:        data.budget || 0,
+    ym:            `${now.getFullYear()}-${pad(now.getMonth()+1)}`,
+    screen:        'home',
+    draftAmount:   '',
+    draftCategory: 'self',
+    draftNote:     '',
+    draftDate:     todayISO(),
+    draftBudget:   '',
+  };
+}
+
+function persist() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ expenses:state.expenses, budget:state.budget })); } catch(_) {}
+}
+
+// ── computed ──────────────────────────────────────────────────────────────────
+
+function monthExpenses() {
+  return state.expenses
+    .filter(e => e.date.slice(0,7) === state.ym)
+    .sort((a,b) => {
+      if (a.date > b.date) return -1;
+      if (a.date < b.date) return  1;
+      return a.id < b.id ? 1 : -1;
+    });
+}
+
+function mapItem(e) {
+  const isSelf = e.category === 'self';
+  return {
+    id:         e.id,
+    note:       e.note,
+    catLabel:   isSelf ? SELF_LABEL : OTHER_LABEL,
+    catColor:   isSelf ? '#d97757'  : '#6fa39b',
+    catTint:    isSelf ? '#f6e4dc'  : '#e0eeea',
+    amountText: money(e.amount),
+    dateText:   dateText(e.date),
+  };
+}
+
+// ── render helpers ────────────────────────────────────────────────────────────
+
+function expenseRowHTML(e, opts) {
+  const deleteBtn = opts.deletable
+    ? `<button data-id="${esc(e.id)}" onclick="deleteExpense(this.dataset.id)" style="width:30px;height:30px;border-radius:50%;border:none;background:#f4ece1;color:#bba78f;font-size:16px;display:flex;align-items:center;justify-content:center;flex:none;line-height:1">×</button>`
+    : '';
+  const sub = opts.showDate
+    ? `${esc(e.catLabel)} · ${esc(e.dateText)}`
+    : esc(e.catLabel);
+  return `
+    <div style="display:flex;align-items:center;gap:14px;background:#fff;border-radius:22px;padding:13px 15px;box-shadow:0 5px 18px rgba(120,90,60,.05)">
+      <div style="width:44px;height:44px;border-radius:15px;background:${e.catTint};display:flex;align-items:center;justify-content:center;flex:none">
+        <div style="width:13px;height:13px;border-radius:50%;background:${e.catColor}"></div>
+      </div>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:700;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.note)}</div>
+        <div style="font-size:12.5px;color:#a89c8a;font-weight:600;margin-top:2px">${sub}</div>
+      </div>
+      <div style="font-weight:800;font-size:15px;white-space:nowrap;color:#3a342c">${esc(e.amountText)}</div>
+      ${deleteBtn}
+    </div>`;
+}
+
+// ── renderers ─────────────────────────────────────────────────────────────────
+
+function renderMonthNav() {
+  const [y,m] = state.ym.split('-').map(Number);
+  document.getElementById('month-label').textContent =
+    new Date(y, m-1, 1).toLocaleString('en-US', { month:'long', year:'numeric' });
+}
+
+function renderBudgetCard() {
+  const me       = monthExpenses();
+  const spent    = me.reduce((t,e) => t + e.amount, 0);
+  const budget   = state.budget;
+  const remaining = budget - spent;
+  const isOver   = budget > 0 && spent > budget;
+  const pct      = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
+  const barColor = isOver
+    ? 'linear-gradient(90deg,#e58168,#d6573f)'
+    : 'linear-gradient(90deg,#eaa581,#d97757)';
+
+  let html;
+  if (budget > 0) {
+    const remColor = remaining < 0 ? '#c1503a' : '#2b2620';
+    const remStr   = (remaining < 0 ? '−' : '') + money(Math.abs(remaining));
+    html = `
+      <div style="font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#b3a594">Left to spend</div>
+      <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:42px;line-height:1.05;margin-top:7px;color:${remColor}">${esc(remStr)}</div>
+      <div style="margin-top:20px;height:15px;border-radius:10px;background:#efe7dc;overflow:hidden">
+        <div style="height:100%;width:${pct}%;border-radius:10px;background:${barColor};transition:width .55s cubic-bezier(.4,0,.2,1)"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:11px;font-size:13.5px;font-weight:700;color:#9a8e7c">
+        <span>Spent ${esc(money(spent))}</span>
+        <span>of ${esc(money(budget))}</span>
+      </div>
+      ${isOver ? `<div style="margin-top:14px;background:#fbe7e1;color:#c1503a;border-radius:14px;padding:10px 14px;font-size:13.5px;font-weight:700;text-align:center">You're ${esc(money(spent - budget))} over budget</div>` : ''}
+      <div style="text-align:center;margin-top:16px">
+        <button onclick="openSettings()" style="background:none;border:none;color:#bca890;font-weight:700;font-size:13.5px;text-decoration:underline;text-underline-offset:3px">Adjust budget</button>
+      </div>`;
+  } else {
+    html = `
+      <div style="text-align:center;padding:8px 0 4px">
+        <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:21px">No budget yet</div>
+        <div style="color:#a89c8a;font-size:14px;margin:8px 0 16px;font-weight:600">Set a monthly budget to start tracking how much you have left.</div>
+        <button onclick="openSettings()" style="border:none;background:linear-gradient(135deg,#e58a66,#d97757);color:#fff;font-weight:800;font-size:15px;padding:13px 26px;border-radius:16px;box-shadow:0 8px 20px rgba(217,119,87,.4)">Set budget</button>
+      </div>`;
+  }
+  document.getElementById('budget-card').innerHTML = html;
+}
+
+function renderHomeSection() {
+  const el = document.getElementById('home-section');
+  if (state.screen !== 'home') { el.innerHTML = ''; return; }
+
+  const me     = monthExpenses();
+  const recent = me.slice(0,4).map(mapItem);
+  let html = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:28px 4px 14px">
+      <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:19px">Recent</div>
+      <button onclick="goHistory()" style="background:none;border:none;color:#d97757;font-weight:800;font-size:14px">See all</button>
+    </div>`;
+
+  if (recent.length > 0) {
+    html += `<div style="display:flex;flex-direction:column;gap:11px">`;
+    for (const e of recent) html += expenseRowHTML(e, { showDate:true, deletable:false });
+    html += `</div>`;
+  } else {
+    html += `<div style="text-align:center;color:#a89c8a;padding:30px 0;font-size:14px;font-weight:600">No expenses yet this month.<br>Tap the + button to add one.</div>`;
+  }
+  el.innerHTML = html;
+}
+
+function renderHistorySection() {
+  const el = document.getElementById('history-section');
+  if (state.screen !== 'history') { el.innerHTML = ''; return; }
+
+  const me    = monthExpenses();
+  const spent = me.reduce((t,e) => t + e.amount, 0);
+  let html = `
+    <div style="display:flex;align-items:center;justify-content:space-between;background:#f3ebe0;border-radius:18px;padding:14px 18px;margin-top:22px">
+      <div style="font-weight:700;font-size:14px;color:#9a8e7c">${me.length} ${me.length===1?'expense':'expenses'}</div>
+      <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:17px;color:#3a342c">${esc(money(spent))}</div>
+    </div>`;
+
+  if (me.length > 0) {
+    const groupsArr = [];
+    const idx = {};
+    for (const e of me) {
+      if (!(e.date in idx)) {
+        idx[e.date] = groupsArr.length;
+        groupsArr.push({ label: groupLabel(e.date), items: [] });
+      }
+      groupsArr[idx[e.date]].items.push(mapItem(e));
+    }
+    html += `<div style="margin-top:18px;display:flex;flex-direction:column;gap:20px">`;
+    for (const g of groupsArr) {
+      html += `
+        <div>
+          <div style="font-weight:800;font-size:12.5px;letter-spacing:.04em;text-transform:uppercase;color:#b3a594;margin:0 6px 9px">${esc(g.label)}</div>
+          <div style="display:flex;flex-direction:column;gap:10px">`;
+      for (const e of g.items) html += expenseRowHTML(e, { showDate:false, deletable:true });
+      html += `</div></div>`;
+    }
+    html += `</div>`;
+  } else {
+    html += `<div style="text-align:center;color:#a89c8a;padding:40px 0;font-size:14px;font-weight:600">Nothing recorded this month.</div>`;
+  }
+  el.innerHTML = html;
+}
+
+function renderTabBar() {
+  const isHome = state.screen === 'home';
+  document.getElementById('tab-home-label').style.color    = isHome ? '#d97757' : '#bbac98';
+  document.getElementById('tab-home-dot').style.background = isHome ? '#d97757' : 'transparent';
+  document.getElementById('tab-history-label').style.color    = !isHome ? '#d97757' : '#bbac98';
+  document.getElementById('tab-history-dot').style.background = !isHome ? '#d97757' : 'transparent';
+}
+
+function renderAll() {
+  renderMonthNav();
+  renderBudgetCard();
+  renderHomeSection();
+  renderHistorySection();
+  renderTabBar();
+}
+
+// ── navigation ────────────────────────────────────────────────────────────────
+
+function goHome()    { state.screen = 'home';    renderAll(); }
+function goHistory() { state.screen = 'history'; renderAll(); }
+
+function prevMonth() {
+  const [y,m] = state.ym.split('-').map(Number);
+  const d = new Date(y, m-2, 1);
+  state.ym = `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+  renderAll();
+}
+function nextMonth() {
+  const [y,m] = state.ym.split('-').map(Number);
+  const d = new Date(y, m, 1);
+  state.ym = `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+  renderAll();
+}
+
+// ── add-expense sheet ─────────────────────────────────────────────────────────
+
+function pillStyle(cat) {
+  const base        = 'flex:1;padding:14px 8px;border-radius:16px;border:1.6px solid #e7ddd0;background:#fff;font-weight:800;font-size:14px;color:#9a8e7c;transition:all .15s;line-height:1.2';
+  const selfActive  = 'flex:1;padding:14px 8px;border-radius:16px;border:1.6px solid #d97757;background:#f6e4dc;font-weight:800;font-size:14px;color:#bf5a3a;transition:all .15s;line-height:1.2';
+  const otherActive = 'flex:1;padding:14px 8px;border-radius:16px;border:1.6px solid #6fa39b;background:#e0eeea;font-weight:800;font-size:14px;color:#3f7d74;transition:all .15s;line-height:1.2';
+  if (cat === 'self')  return state.draftCategory === 'self'  ? selfActive  : base;
+  return state.draftCategory === 'other' ? otherActive : base;
+}
+
+function addSaveBtnStyle() {
+  const ok = parseInt(state.draftAmount || '0', 10) > 0;
+  return 'width:100%;margin-top:18px;border:none;color:#fff;font-weight:800;font-size:16px;padding:16px;border-radius:18px;transition:all .2s;cursor:pointer;' +
+    (ok ? 'background:linear-gradient(135deg,#e88c68,#d97757);box-shadow:0 10px 22px rgba(217,119,87,.42)'
+        : 'background:#e0d6c8;box-shadow:none');
+}
+
+function openAdd() {
+  state.draftAmount   = '';
+  state.draftNote     = '';
+  state.draftCategory = 'self';
+  state.draftDate     = todayISO();
+
+  document.getElementById('add-sheet').innerHTML = `
+    <div onclick="closeAdd()" style="position:absolute;inset:0;background:rgba(45,33,22,.4);animation:fadeIn .2s ease;z-index:20"></div>
+    <div style="position:absolute;left:0;right:0;bottom:0;background:#faf6f1;border-radius:30px 30px 0 0;padding:12px 22px 26px;z-index:21;animation:sheetUp .32s cubic-bezier(.2,.85,.25,1)">
+      <div style="width:42px;height:5px;border-radius:3px;background:#e3d8c8;margin:0 auto 14px"></div>
+      <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:20px;text-align:center">New expense</div>
+      <div style="text-align:center;margin:18px 0 6px">
+        <input id="inp-amount" inputmode="numeric" placeholder="0" autocomplete="off"
+          style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:46px;border:none;background:none;text-align:center;width:100%;outline:none;color:#2b2620"/>
+        <div style="color:#b3a594;font-weight:800;letter-spacing:.06em;font-size:13px">${CURRENCY}</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:14px">
+        <button id="pill-self"  onclick="selectCategory('self')"  style="${pillStyle('self')}">${SELF_LABEL}</button>
+        <button id="pill-other" onclick="selectCategory('other')" style="${pillStyle('other')}">${OTHER_LABEL}</button>
+      </div>
+      <input id="inp-note" placeholder="What was it for?" autocomplete="off"
+        style="width:100%;margin-top:12px;border:1.5px solid #e7ddd0;background:#fff;border-radius:16px;padding:14px 16px;font-size:15px;font-weight:600;outline:none;color:#2b2620"/>
+      <input id="inp-date" type="date" value="${state.draftDate}"
+        style="width:100%;margin-top:11px;border:1.5px solid #e7ddd0;background:#fff;border-radius:16px;padding:13px 16px;font-size:15px;font-weight:600;outline:none;color:#6a6052"/>
+      <button id="btn-save-expense" onclick="saveExpense()" style="${addSaveBtnStyle()}">Add expense</button>
+    </div>`;
+
+  document.getElementById('inp-amount').addEventListener('input', function(e) {
+    const raw = e.target.value.replace(/\D/g, '');
+    state.draftAmount = raw;
+    const formatted = raw ? fmt(parseInt(raw, 10)) : '';
+    e.target.value = formatted;
+    e.target.setSelectionRange(formatted.length, formatted.length);
+    document.getElementById('btn-save-expense').setAttribute('style', addSaveBtnStyle());
+  });
+  document.getElementById('inp-note').addEventListener('input',  function(e) { state.draftNote = e.target.value; });
+  document.getElementById('inp-date').addEventListener('change', function(e) { state.draftDate = e.target.value; });
+}
+
+function selectCategory(cat) {
+  state.draftCategory = cat;
+  document.getElementById('pill-self').setAttribute('style',  pillStyle('self'));
+  document.getElementById('pill-other').setAttribute('style', pillStyle('other'));
+}
+
+function closeAdd() {
+  document.getElementById('add-sheet').innerHTML = '';
+}
+
+function saveExpense() {
+  const amt = parseInt(state.draftAmount || '0', 10);
+  if (!amt) return;
+  state.expenses = [{
+    id:       'e' + Date.now(),
+    amount:   amt,
+    category: state.draftCategory,
+    note:     (state.draftNote || '').trim() || 'Expense',
+    date:     state.draftDate || todayISO(),
+  }, ...state.expenses];
+  closeAdd();
+  persist();
+  renderAll();
+}
+
+// ── settings sheet ────────────────────────────────────────────────────────────
+
+function openSettings() {
+  state.draftBudget = state.budget ? String(state.budget) : '';
+
+  document.getElementById('settings-sheet').innerHTML = `
+    <div onclick="closeSettings()" style="position:absolute;inset:0;background:rgba(45,33,22,.4);animation:fadeIn .2s ease;z-index:20"></div>
+    <div style="position:absolute;left:0;right:0;bottom:0;background:#faf6f1;border-radius:30px 30px 0 0;padding:12px 22px 26px;z-index:21;animation:sheetUp .32s cubic-bezier(.2,.85,.25,1)">
+      <div style="width:42px;height:5px;border-radius:3px;background:#e3d8c8;margin:0 auto 14px"></div>
+      <div style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:20px;text-align:center">Monthly budget</div>
+      <div style="color:#a89c8a;font-size:13.5px;text-align:center;font-weight:600;margin-top:5px">Applies to every month</div>
+      <div style="text-align:center;margin:18px 0 6px">
+        <input id="inp-budget" inputmode="numeric" placeholder="0" autocomplete="off"
+          value="${state.draftBudget ? fmt(parseInt(state.draftBudget,10)) : ''}"
+          style="font-family:'Quicksand',sans-serif;font-weight:700;font-size:46px;border:none;background:none;text-align:center;width:100%;outline:none;color:#2b2620"/>
+        <div style="color:#b3a594;font-weight:800;letter-spacing:.06em;font-size:13px">${CURRENCY}</div>
+      </div>
+      <button onclick="saveBudget()" style="width:100%;margin-top:14px;border:none;background:linear-gradient(135deg,#e88c68,#d97757);color:#fff;font-weight:800;font-size:16px;padding:16px;border-radius:18px;box-shadow:0 10px 22px rgba(217,119,87,.42);cursor:pointer">Save budget</button>
+      <div style="display:flex;align-items:center;gap:12px;margin:20px 0 14px">
+        <div style="flex:1;height:1px;background:#ece2d4"></div>
+        <div style="font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#c0b29c">Backup</div>
+        <div style="flex:1;height:1px;background:#ece2d4"></div>
+      </div>
+      <div style="display:flex;gap:10px">
+        <button onclick="exportData()"  style="flex:1;border:1.6px solid #e7ddd0;background:#fff;color:#7a6f5e;font-weight:800;font-size:14px;padding:14px;border-radius:16px;cursor:pointer">Export backup</button>
+        <button onclick="importClick()" style="flex:1;border:1.6px solid #e7ddd0;background:#fff;color:#7a6f5e;font-weight:800;font-size:14px;padding:14px;border-radius:16px;cursor:pointer">Import backup</button>
+      </div>
+      <input type="file" id="file-import" accept="application/json,.json" style="display:none"/>
+      <button onclick="clearData()" style="width:100%;margin-top:14px;border:none;background:none;color:#bba78f;font-weight:700;font-size:13.5px;cursor:pointer">Clear all data</button>
+    </div>`;
+
+  document.getElementById('inp-budget').addEventListener('input', function(e) {
+    const raw = e.target.value.replace(/\D/g, '');
+    state.draftBudget = raw;
+    const formatted = raw ? fmt(parseInt(raw, 10)) : '';
+    e.target.value = formatted;
+    e.target.setSelectionRange(formatted.length, formatted.length);
+  });
+  document.getElementById('file-import').addEventListener('change', importFile);
+}
+
+function closeSettings() {
+  document.getElementById('settings-sheet').innerHTML = '';
+}
+
+function saveBudget() {
+  state.budget = parseInt((state.draftBudget || '0').replace(/\D/g,''), 10) || 0;
+  closeSettings();
+  persist();
+  renderAll();
+}
+
+// ── data operations ───────────────────────────────────────────────────────────
+
+function deleteExpense(id) {
+  state.expenses = state.expenses.filter(e => e.id !== id);
+  persist();
+  renderAll();
+}
+
+function exportData() {
+  const json = JSON.stringify({ expenses:state.expenses, budget:state.budget }, null, 2);
+  const url  = URL.createObjectURL(new Blob([json], { type:'application/json' }));
+  const a    = document.createElement('a');
+  const d    = new Date();
+  a.href     = url;
+  a.download = `pennywise-backup-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function importClick() {
+  document.getElementById('file-import').click();
+}
+
+function importFile(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data || !Array.isArray(data.expenses)) throw new Error();
+      if (window.confirm('Replace your current data with this backup? It contains ' + data.expenses.length + ' expense(s).')) {
+        state.expenses = data.expenses;
+        state.budget   = data.budget || 0;
+        closeSettings();
+        persist();
+        renderAll();
+      }
+    } catch(_) {
+      window.alert('Sorry, that file could not be read as a Pennywise backup.');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+}
+
+function clearData() {
+  if (window.confirm('Delete all expenses and reset your budget?')) {
+    state.expenses = [];
+    state.budget   = 0;
+    closeSettings();
+    persist();
+    renderAll();
+  }
+}
+
+// ── boot ──────────────────────────────────────────────────────────────────────
+
+state = loadState();
+persist();
+renderAll();
+</script>
+</body>
+</html>
